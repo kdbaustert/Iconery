@@ -147,6 +147,8 @@ final class Library {
     @ObservationIgnored private var backupCancelled = false
     var isBackupFolderMissing: Bool { backupFolderMissing }
     @ObservationIgnored private var duplicates: DuplicateFinder?
+    /// The names an import numbers its duplicates against, gathered at its first duplicate.
+    @ObservationIgnored private var takenNames: TakenNames?
 
     /// Opens the library chosen in Settings, or the default one. Passing `folder` opens that
     /// library instead and ignores the remembered one, which tests rely on, as they do on passing
@@ -1621,6 +1623,8 @@ final class Library {
         var skipped: [String] = []
         /// Files left out because the library already had them.
         var duplicates = 0
+        /// Files imported although the library already had them, counted in `imported` too.
+        var importedDuplicates = 0
         /// IconJar icons left out because its records of them lack a file or a set.
         var incomplete = 0
         /// The sets folders became at the top of the import, then every set it made.
@@ -1640,8 +1644,11 @@ final class Library {
 
     private func importItemsNow(_ urls: [URL], into target: UUID?) -> ImportReport {
         var report = ImportReport()
-        duplicates = preferences.skipsDuplicates ? DuplicateFinder(files: icons.map(fileURL)) : nil
-        defer { duplicates = nil }
+        duplicates = DuplicateFinder(files: icons.map(fileURL))
+        defer {
+            duplicates = nil
+            takenNames = nil
+        }
         for url in urls {
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                 guard let folder = Self.scan(url) else {
@@ -1770,12 +1777,14 @@ final class Library {
             lines.append("Skipped what isn't a readable SVG, PNG, ICNS or ICO:\n" + skipped)
         }
         let imported = "Imported \(plural(report.imported, "icon"))"
+        let including = report.importedDuplicates > 0
+            ? ", including \(plural(report.importedDuplicates, "duplicate"))" : ""
         if !lines.isEmpty {
-            notice = Notice(title: imported, message: lines.joined(separator: "\n\n"))
+            notice = Notice(title: imported + including, message: lines.joined(separator: "\n\n"))
         } else if report.imported > 0 {
             // A drop onto a sidebar set lands somewhere other than the grid in view, so name it.
             let into = target.map { " into “\(title(for: .set($0)))”" } ?? ""
-            toast = Toast(text: imported + into)
+            toast = Toast(text: imported + into + including)
         }
         return report.imported > 0
     }
@@ -1846,7 +1855,8 @@ final class Library {
         // from the target, or `a.png -> a.svg` would be stored as a .png holding SVG.
         let url = link.resolvingSymlinksInPath()
         // Duplicates first: checking one reads the file at most, and decoding it costs more.
-        if IconKind(url: url) != nil, duplicates?.contains(url) == true {
+        var isDuplicate = IconKind(url: url) != nil && duplicates?.contains(url) == true
+        if isDuplicate, preferences.skipsDuplicates {
             report.duplicates += 1
             return
         }
@@ -1876,17 +1886,27 @@ final class Library {
                 // The library holds the optimized copy, which the original's bytes no longer
                 // match, so this is the check that finds it already imported that way.
                 if duplicates?.contains(fileURL(for: icon)) == true {
-                    try? FileManager.default.removeItem(at: fileURL(for: icon))
-                    report.duplicates += 1
-                    return
+                    if preferences.skipsDuplicates {
+                        try? FileManager.default.removeItem(at: fileURL(for: icon))
+                        report.duplicates += 1
+                        return
+                    }
+                    isDuplicate = true
                 }
                 duplicates?.insert(fileURL(for: icon))
             } else {
                 try FileManager.default.copyItem(at: url, to: fileURL(for: icon))
             }
+            if isDuplicate {
+                let taken = takenNames ?? TakenNames(icons.map(\.name))
+                icon.name = taken.numbered(icon.name)
+                takenNames = taken
+            }
             icons.append(icon)
+            takenNames?.insert(icon.name)
             duplicates?.insert(url)
             report.imported += 1
+            if isDuplicate { report.importedDuplicates += 1 }
         } catch {
             report.skipped.append("\(link.lastPathComponent) (\(error.localizedDescription))")
         }
@@ -2868,6 +2888,32 @@ final class Library {
             )
         }
         return (folder, staged.written)
+    }
+}
+
+/// Numbers a duplicate's name after the latest one: "house", "house_2", "house_3". Compared
+/// without case, as set names are.
+private struct TakenNames {
+    private var names: Set<String> = []
+    private var highest: [String: Int] = [:]
+
+    init(_ names: [String]) {
+        for name in names { insert(name) }
+    }
+
+    mutating func insert(_ name: String) {
+        let name = name.lowercased()
+        names.insert(name)
+        // Longer runs of digits are dates and IDs, not a count of copies.
+        guard let match = name.wholeMatch(of: /(.+)_([0-9]{1,6})/), let number = Int(match.2)
+        else { return }
+        highest[String(match.1), default: 1] = max(highest[String(match.1)] ?? 1, number)
+    }
+
+    /// `name` itself while it is free.
+    func numbered(_ name: String) -> String {
+        let key = name.lowercased()
+        return names.contains(key) ? "\(name)_\((highest[key] ?? 1) + 1)" : name
     }
 }
 

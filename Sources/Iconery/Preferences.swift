@@ -145,7 +145,7 @@ final class Preferences {
         searchesDescriptions = stored("searchDescriptions") ?? false
         recentLimit = stored("recentLimit") ?? 100
         confirmsIconDeletion = stored("confirmIconDeletion") ?? true
-        skipsDuplicates = stored("importSkipsDuplicates") ?? true
+        skipsDuplicates = stored("importSkipsDuplicates") ?? false
         readsSVGTitles = stored("importReadsSVGTitles") ?? true
         optimizesImportedSVGs = stored("importOptimizesSVGs") ?? false
         looseFilesSetID = stored("looseFilesSet").flatMap(UUID.init(uuidString:))

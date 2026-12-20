@@ -852,7 +852,10 @@ final class ExportTests: XCTestCase {
 
     @MainActor
     func testDuplicatesAreLeftOutByContent() throws {
-        let library = Library(folder: folder.appending(path: "Library"), preferences: preferences())
+        let library = Library(
+            folder: folder.appending(path: "Library"),
+            preferences: preferences { $0.skipsDuplicates = true }
+        )
         let set = library.createSet(named: "Set")
         let original = try writeSVG("house", #"<path d="M3 10l9-7 9 7"/>"#)
         let renamed = folder.appending(path: "renamed.svg")
@@ -870,7 +873,7 @@ final class ExportTests: XCTestCase {
 
         let allowing = Library(
             folder: folder.appending(path: "Other"),
-            preferences: preferences { $0.skipsDuplicates = false }
+            preferences: preferences()
         )
         allowing.importItems([original, renamed], into: allowing.createSet(named: "Set").id)
         XCTAssertEqual(allowing.icons.count, 2)
@@ -2450,7 +2453,10 @@ final class ExportTests: XCTestCase {
         let real = try writeSVG("real", #"<path d="M1 1h4"/>"#)
         let link = folder.appending(path: "alias.svg")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-        let library = Library(folder: folder.appending(path: "Library"), preferences: preferences())
+        let library = Library(
+            folder: folder.appending(path: "Library"),
+            preferences: preferences { $0.skipsDuplicates = true }
+        )
         library.importItems([real], into: nil)
         let report = library.importItems([link], into: nil)
         XCTAssertEqual(report.duplicates, 1)
@@ -2595,7 +2601,10 @@ final class ExportTests: XCTestCase {
 
     @MainActor
     func testALibraryFileDroppedBackInIsADuplicate() throws {
-        let library = Library(folder: folder.appending(path: "Library"), preferences: preferences())
+        let library = Library(
+            folder: folder.appending(path: "Library"),
+            preferences: preferences { $0.skipsDuplicates = true }
+        )
         library.importItems([try writeSVG("a", #"<path d="M1 1h4"/>"#)], into: nil)
         let icon = try XCTUnwrap(library.icons.first)
         let report = library.importItems([library.fileURL(for: icon)], into: nil)
@@ -2632,7 +2641,7 @@ final class ExportTests: XCTestCase {
         let same = try writeSVG("same", #"<path d="M1 1h4"/>"#)
         library.importItems([same, same], into: set.id)
         library.importItems([try writeSVG("other", #"<path d="M2 1h4"/>"#)], into: set.id)
-        library.update(Set(library.icons.filter { $0.name == "same" }.map(\.id))) {
+        library.update(Set(library.icons.filter { $0.name != "other" }.map(\.id))) {
             $0.name = "Home/Page"
         }
         library.selectAll()
@@ -3307,7 +3316,10 @@ final class ExportTests: XCTestCase {
 
     @MainActor
     func testACleanImportShowsAToastAndAnUntidyOneAnAlert() throws {
-        let library = Library(folder: folder.appending(path: "Library"), preferences: preferences())
+        let library = Library(
+            folder: folder.appending(path: "Library"),
+            preferences: preferences { $0.skipsDuplicates = true }
+        )
         let set = library.createSet(named: "Arrows")
         let first = try writeSVG("a", #"<path d="M1 1h4"/>"#)
 
@@ -3321,6 +3333,61 @@ final class ExportTests: XCTestCase {
 
         XCTAssertNil(library.toast, "the alert already says it")
         XCTAssertEqual(library.notice?.title, "Imported 1 icon")
+    }
+
+    @MainActor
+    func testDuplicatesAreImportedAndMentioned() throws {
+        for optimizes in [false, true] {
+            let library = Library(
+                folder: folder.appending(path: "Library-\(optimizes)"),
+                preferences: preferences { $0.optimizesImportedSVGs = optimizes }
+            )
+            let set = library.createSet(named: "Arrows")
+            let first = try writeSVG("a", #"<!-- note --><path d="M1 1h4"/>"#)
+            library.importAndReport([first], into: set.id)
+            XCTAssertEqual(library.toast?.text, "Imported 1 icon into “Arrows”")
+
+            let second = try writeSVG("b", #"<path d="M2 1h4"/>"#)
+            library.importAndReport([first, second], into: set.id)
+            XCTAssertEqual(library.icons.count, 3)
+            XCTAssertEqual(
+                library.toast?.text, "Imported 2 icons into “Arrows”, including 1 duplicate"
+            )
+            XCTAssertNil(library.notice)
+
+            let broken = folder.appending(path: "broken.txt")
+            try Data("no".utf8).write(to: broken)
+            library.importAndReport([first, broken], into: set.id)
+            XCTAssertEqual(library.notice?.title, "Imported 1 icon, including 1 duplicate")
+        }
+    }
+
+    @MainActor
+    func testDuplicatesAreNumberedAfterTheLatest() throws {
+        let library = Library(folder: folder.appending(path: "Library"), preferences: preferences())
+        let set = library.createSet(named: "Set")
+        let house = try writeSVG("House", #"<path d="M1 1h4"/>"#)
+        library.importItems([house, house], into: set.id)
+        library.importItems([house], into: set.id)
+        XCTAssertEqual(library.icons.map(\.name), ["House", "House_2", "House_3"])
+        XCTAssertEqual(library.icons.last?.originalName, "House", "the file's own name is kept")
+
+        let second = try XCTUnwrap(library.icons.first { $0.name == "House_2" })
+        library.update([second.id]) { $0.name = "Home" }
+        library.importItems([house], into: set.id)
+        XCTAssertEqual(library.icons.last?.name, "House_4", "a gap is not filled")
+
+        let renamed = folder.appending(path: "Cabin.svg")
+        try FileManager.default.copyItem(at: house, to: renamed)
+        library.importItems([renamed], into: set.id)
+        XCTAssertEqual(library.icons.last?.name, "Cabin", "a free name stays")
+
+        let others = folder.appending(path: "Others")
+        try FileManager.default.createDirectory(at: others, withIntermediateDirectories: true)
+        let other = others.appending(path: "House.svg")
+        try FileManager.default.moveItem(at: writeSVG("other", #"<path d="M9 9h4"/>"#), to: other)
+        library.importItems([other], into: set.id)
+        XCTAssertEqual(library.icons.last?.name, "House", "a different drawing is no duplicate")
     }
 
     @MainActor
@@ -3695,7 +3762,10 @@ final class ExportTests: XCTestCase {
     func testImportCanOptimizeAndStillFindsDuplicates() throws {
         let library = Library(
             folder: folder.appending(path: "Library"),
-            preferences: preferences { $0.optimizesImportedSVGs = true }
+            preferences: preferences {
+                $0.optimizesImportedSVGs = true
+                $0.skipsDuplicates = true
+            }
         )
         let source = try writeSVG("note", #"<!-- note --><path d="M1 1h4"/>"#)
         library.importItems([source], into: nil)
