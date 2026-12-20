@@ -3391,6 +3391,36 @@ final class ExportTests: XCTestCase {
     }
 
     @MainActor
+    func testAnOptimizedExportIsADuplicateOfItsIcon() throws {
+        let house = try writeSVG("House", #"<!-- note --><path d="M1 1h4"/>"#)
+        let exports = folder.appending(path: "Exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+        let exported = exports.appending(path: "House.svg")
+        let optimized = try SVGO.optimize(String(contentsOf: house, encoding: .utf8))
+        let cleaned = SVGCleaner.clean(optimized, SVGCleanup(removesSize: true))
+        try Data(cleaned.utf8).write(to: exported)
+
+        for skips in [false, true] {
+            let library = Library(
+                folder: folder.appending(path: "Library-\(skips)"),
+                preferences: preferences { $0.skipsDuplicates = skips }
+            )
+            let set = library.createSet(named: "Set")
+            library.importItems([house], into: set.id)
+            library.importAndReport([exported], into: set.id)
+            if skips {
+                XCTAssertEqual(library.icons.map(\.name), ["House"])
+                XCTAssertEqual(library.notice?.title, "Imported 0 icons")
+            } else {
+                XCTAssertEqual(library.icons.map(\.name), ["House", "House_2"])
+                XCTAssertEqual(
+                    library.toast?.text, "Imported 1 icon into “Set”, including 1 duplicate"
+                )
+            }
+        }
+    }
+
+    @MainActor
     func testADropIntoATrashedLibraryRaisesOneAlert() throws {
         let original = folder.appending(path: "Library")
         let library = try seededLibrary(at: original)

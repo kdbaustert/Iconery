@@ -1645,6 +1645,9 @@ final class Library {
     private func importItemsNow(_ urls: [URL], into target: UUID?) -> ImportReport {
         var report = ImportReport()
         duplicates = DuplicateFinder(files: icons.map(fileURL))
+        for icon in icons where icon.kind == .svg {
+            duplicates?.insertDrawing(at: fileURL(for: icon), named: icon.name)
+        }
         defer {
             duplicates = nil
             takenNames = nil
@@ -1876,6 +1879,15 @@ final class Library {
             // Sketch and Figma write "Created with …" there, which describes nothing.
             icon.info = named.description.flatMap { $0.hasPrefix("Created with") ? nil : $0 }
         }
+        // An optimized export brought back in has other bytes than the icon it came from.
+        if !isDuplicate, kind == .svg,
+           duplicates?.containsDrawing(at: url, named: icon.name) == true {
+            if preferences.skipsDuplicates {
+                report.duplicates += 1
+                return
+            }
+            isDuplicate = true
+        }
         do {
             try FileManager.default.createDirectory(
                 at: iconsFolder, withIntermediateDirectories: true
@@ -1905,6 +1917,9 @@ final class Library {
             icons.append(icon)
             takenNames?.insert(icon.name)
             duplicates?.insert(url)
+            if kind == .svg {
+                duplicates?.insertDrawing(at: fileURL(for: icon), named: icon.name)
+            }
             report.imported += 1
             if isDuplicate { report.importedDuplicates += 1 }
         } catch {
@@ -2725,7 +2740,7 @@ final class Library {
     /// every ASCII character, so a UTF-8 reading that holds one is taken as UTF-16 instead.
     /// Foundation assumes big-endian when there's no mark, so little-endian is said outright:
     /// "<" then a NUL as the first two bytes.
-    private nonisolated static func svgText(_ data: Data) -> String? {
+    fileprivate nonisolated static func svgText(_ data: Data) -> String? {
         if let text = String(data: data, encoding: .utf8), !text.contains("\0") { return text }
         let littleEndian = data.first.map { $0 != 0 } == true && data.dropFirst().first == 0
         return String(data: data, encoding: littleEndian ? .utf16LittleEndian : .utf16)
@@ -2918,10 +2933,13 @@ private struct TakenNames {
 }
 
 /// Finds files the library already has, by content. Sizes are compared first, so only a file the
-/// same size as one already here is ever read and hashed.
+/// same size as one already here is ever read and hashed. An SVG is also compared as SVGO leaves
+/// it, but only with icons of the same name, since that means running SVGO on both.
 private struct DuplicateFinder {
     private var bySize: [Int: [URL]] = [:]
     private var hashes: [URL: Data] = [:]
+    private var svgsByName: [String: [URL]] = [:]
+    private var drawings: [URL: String] = [:]
 
     init(files: [URL]) {
         for url in files { insert(url) }
@@ -2941,6 +2959,29 @@ private struct DuplicateFinder {
         // it is inserted, and Check Library hashes with its own code.
         for other in sameSize where self.hash(of: other) == hash { return true }
         return false
+    }
+
+    mutating func insertDrawing(at url: URL, named name: String) {
+        svgsByName[name.lowercased(), default: []].append(url)
+    }
+
+    mutating func containsDrawing(at url: URL, named name: String) -> Bool {
+        guard let sameName = svgsByName[name.lowercased()], let drawing = drawing(at: url)
+        else { return false }
+        for other in sameName where self.drawing(at: other) == drawing { return true }
+        return false
+    }
+
+    /// The SVG without what an export can strip: what SVGO drops, and the root's size. nil when
+    /// SVGO can't read it.
+    private mutating func drawing(at url: URL) -> String? {
+        if let known = drawings[url] { return known }
+        guard let text = (try? Data(contentsOf: url)).flatMap(Library.svgText),
+              let optimized = try? SVGO.optimize(text)
+        else { return nil }
+        let drawing = SVGCleaner.clean(optimized, SVGCleanup(removesSize: true))
+        drawings[url] = drawing
+        return drawing
     }
 
     private mutating func hash(of url: URL) -> Data? {
