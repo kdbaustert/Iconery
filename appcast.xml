@@ -3,6 +3,34 @@
     <channel>
         <title>Iconery</title>
         <item>
+            <title>0.2.0</title>
+            <pubDate>Sun, 20 Dec 2026 08:56:52 -0500</pubDate>
+            <sparkle:version>2</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[Importing an icon you already have now keeps both copies, and says so.
+
+- Duplicates are imported by default and numbered: `house`, `house_2`, `house_3`. The message after
+  an import says how many there were. To leave them out as before, turn on "Skip files already in
+  the library" in Settings.
+- An SVG exported with Optimize on counts as a duplicate when you import it again under the same
+  name.
+- Right-click empty space in the sidebar to make a new set.
+
+Needs macOS 14 or later on Apple Silicon.
+
+## Installing
+
+If you have 0.1.0, Iconery offers this update itself. For a new install:
+
+1. Unzip `Iconery-0.2.0.zip` and drag Iconery into Applications.
+2. Iconery isn't notarized, so macOS blocks it the first time. Open it once, then go to System
+   Settings ▸ Privacy & Security and click Open Anyway.
+]]></description>
+            <enclosure url="https://github.com/kdbaustert/Iconery/releases/download/v0.2.0/Iconery-0.2.0.zip" length="2970228" type="application/octet-stream" sparkle:edSignature="rP/BAWJ+UKzSO9tIp8YT2o1Zf/pZ6P5VeglDZeMdnXIVQ/8PH/1chAt25X/8c9WNCoTgsa+d58dgnzv1PRqZBg=="/>
+        </item>
+        <item>
             <title>0.1.0</title>
             <pubDate>Tue, 24 Nov 2026 12:19:06 -0500</pubDate>
             <sparkle:version>1</sparkle:version>
