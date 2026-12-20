@@ -48,6 +48,12 @@ struct SidebarView: View {
                 }
             }
         }
+        // Empty space has no items under it. Rows keep the menus they have.
+        .contextMenu(forSelectionType: SidebarItem.self) { items in
+            if items.isEmpty {
+                Button("New Set") { library.beginNewSet() }
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
                 Button { library.beginNewSet() } label: {
